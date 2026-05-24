@@ -118,6 +118,22 @@ EXTRACT_TOOL = {
                     "required": ["description"],
                 },
             },
+            "fees": {
+                "type": "array",
+                "description": (
+                    "Any charge between subtotal and total that is NOT tax or tip. "
+                    "Examples: delivery fee, service charge, bag fee, surcharge, discount (use negative amount). "
+                    "Use an empty array if none are present. Do NOT put tax or tip here."
+                ),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "label":  {"type": "string", "description": "Exact label as printed, e.g. 'Delivery fee', 'Bag fee', 'Loyalty discount'."},
+                        "amount": {"type": "number", "description": "Amount. Negative for discounts/credits."},
+                    },
+                    "required": ["label", "amount"],
+                },
+            },
             "confidence": {
                 "type": "string",
                 "enum": ["high", "medium", "low"],
@@ -134,7 +150,7 @@ EXTRACT_TOOL = {
         "required": [
             "merchant", "date", "total", "subtotal", "tax", "tip",
             "payment_method", "currency", "category", "line_items",
-            "confidence",
+            "fees", "confidence",
         ],
     },
 }
@@ -198,7 +214,10 @@ def extract_receipt(image_bytes: bytes, media_type: str) -> dict:
                         "type": "text",
                         "text": (
                             "Please extract all structured data from this receipt or invoice image. "
-                            "Read every field carefully. Use null for any field that is not visible or legible."
+                            "Read every field carefully. Use null for any field that is not visible or legible. "
+                            "For the fees array: include any charge between subtotal and total that is not tax or tip "
+                            "(delivery fee, service charge, bag fee, surcharge, discount as a negative amount, etc.). "
+                            "Do NOT put tax or tip in fees — those have their own fields. Use an empty array if none present."
                         ),
                     },
                 ],

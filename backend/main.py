@@ -111,7 +111,7 @@ async def api_export():
     buf = io.StringIO()
     fields = [
         "id", "filename", "merchant", "date", "total", "subtotal", "tax",
-        "tip", "payment_method", "currency", "category", "line_items",
+        "tip", "fees", "payment_method", "currency", "category", "line_items",
         "confidence", "notes", "created_at",
     ]
     writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")

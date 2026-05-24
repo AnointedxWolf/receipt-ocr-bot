@@ -42,7 +42,13 @@ def _connect() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    """Create the receipts table if it doesn't exist. Called once at startup."""
+    """Create the receipts table if it doesn't exist, and apply any pending migrations.
+
+    Migration strategy: ALTER TABLE ADD COLUMN is idempotent when wrapped in a
+    try/except — SQLite raises OperationalError if the column already exists,
+    so we can safely run this on every startup without a version-tracking table.
+    Old rows get NULL for the new column; no backfill needed.
+    """
     con = _connect()
     con.execute("""
         CREATE TABLE IF NOT EXISTS receipts (
@@ -63,6 +69,11 @@ def init_db() -> None:
             created_at     TEXT    NOT NULL
         )
     """)
+    # Migration: add fees column (JSON array) — no-op if already present.
+    try:
+        con.execute("ALTER TABLE receipts ADD COLUMN fees TEXT")
+    except Exception:
+        pass  # column already exists
     con.commit()
     con.close()
 
@@ -74,8 +85,8 @@ def insert_receipt(filename: str, extracted: dict) -> int:
         """
         INSERT INTO receipts
             (filename, merchant, date, total, subtotal, tax, tip,
-             payment_method, currency, category, line_items, confidence, notes, created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             payment_method, currency, category, line_items, fees, confidence, notes, created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         (
             filename,
@@ -89,6 +100,7 @@ def insert_receipt(filename: str, extracted: dict) -> int:
             extracted.get("currency", "USD"),
             extracted.get("category", "Other"),
             json.dumps(extracted.get("line_items", [])),
+            json.dumps(extracted.get("fees", [])),
             extracted.get("confidence", "high"),
             extracted.get("notes"),
             datetime.now(timezone.utc).isoformat(),
@@ -112,6 +124,7 @@ def list_receipts(limit: int = 50, offset: int = 0) -> list[dict]:
     for row in rows:
         r = dict(row)
         r["line_items"] = json.loads(r["line_items"])
+        r["fees"] = json.loads(r["fees"]) if r.get("fees") else []
         result.append(r)
     return result
 
@@ -153,6 +166,10 @@ def get_all_for_export() -> list[dict]:
         r["line_items"] = " | ".join(
             i.get("description", "") + (f' ${i["total_price"]:.2f}' if i.get("total_price") else "")
             for i in items
+        )
+        fees = json.loads(r["fees"]) if r.get("fees") else []
+        r["fees"] = " | ".join(
+            f'{f["label"]} ${f["amount"]:.2f}' for f in fees
         )
         flat.append(r)
     return flat

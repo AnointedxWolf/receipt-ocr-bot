@@ -258,10 +258,26 @@
     .ledger-table .amount { font-weight: 600; text-align: right; }
     .ledger-table .expand-row td {
       background: var(--surface2);
-      padding: 0.5rem 0.75rem 0.75rem 2rem;
-      font-size: 0.8rem;
-      color: var(--muted);
+      padding: 0.75rem 0.75rem 0.9rem 1.5rem;
+      font-size: 0.82rem;
     }
+
+    /* Math breakdown table inside expanded ledger row */
+    .math-table {
+      border-collapse: collapse;
+      margin-bottom: 0.6rem;
+      min-width: 240px;
+    }
+    .math-table td { padding: 0.18rem 0.5rem 0.18rem 0; color: var(--muted); }
+    .math-table td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+    .math-table .math-divider td { border-top: 1px solid var(--border); padding-top: 0.35rem; }
+    .math-table .math-total td  { color: var(--text); font-weight: 700; }
+    .math-table .math-total td:last-child { color: var(--accent); }
+    .math-check-ok   { color: var(--green); font-size: 0.78rem; margin-top: 0.35rem; }
+    .math-check-warn { color: var(--amber); font-size: 0.78rem; margin-top: 0.35rem; }
+
+    /* Item list inside expanded row */
+    .expand-items { color: var(--muted); font-size: 0.8rem; }
 
     .cat-tag {
       display: inline-block;
@@ -464,6 +480,56 @@ function setStatus(type, msg) {
     : `<span>${esc(msg)}</span>`;
 }
 
+// ── Math breakdown helper ─────────────────────────────────────────────────────
+// Builds the subtotal → total bridge as an HTML table, plus a ✓/⚠ math check.
+// Used in both the extracted card and the ledger expanded rows.
+function mathBreakdownHtml(d) {
+  const subtotal = d.subtotal;
+  const tax      = d.tax;
+  const tip      = d.tip;
+  const fees     = d.fees || [];
+  const total    = d.total;
+
+  // Only render the breakdown if we have at least one component to show
+  const hasComponents = subtotal != null || tax != null || tip != null || fees.length > 0;
+  if (!hasComponents) return "";
+
+  // Build rows for each non-null component
+  const rows = [];
+  if (subtotal != null) rows.push(`<tr><td>Subtotal</td><td>${fmt(subtotal)}</td></tr>`);
+  if (tax      != null) rows.push(`<tr><td>Tax</td><td>${fmt(tax)}</td></tr>`);
+  if (tip      != null) rows.push(`<tr><td>Tip</td><td>${fmt(tip)}</td></tr>`);
+  for (const f of fees) {
+    rows.push(`<tr><td>${esc(f.label)}</td><td>${fmt(f.amount)}</td></tr>`);
+  }
+
+  // Math check: does subtotal + tax + tip + fees ≈ total? (within $0.05 for rounding)
+  let checkHtml = "";
+  if (subtotal != null) {
+    const feeSum      = fees.reduce((s, f) => s + (f.amount || 0), 0);
+    const reconstructed = (subtotal || 0) + (tax || 0) + (tip || 0) + feeSum;
+    const diff        = Math.abs(reconstructed - total);
+    if (diff <= 0.05) {
+      checkHtml = `<div class="math-check-ok">✓ math checks</div>`;
+    } else {
+      checkHtml = `<div class="math-check-warn">⚠ math off by ${fmt(diff)}</div>`;
+    }
+  }
+
+  return `
+    <table class="math-table">
+      <tbody>
+        ${rows.join("")}
+        <tr class="math-divider math-total">
+          <td>Total</td>
+          <td>${fmt(total)}</td>
+        </tr>
+      </tbody>
+    </table>
+    ${checkHtml}
+  `;
+}
+
 // ── Extracted card ────────────────────────────────────────────────────────────
 function renderExtractedCard(d) {
   const el = document.getElementById("extracted-card");
@@ -495,39 +561,21 @@ function renderExtractedCard(d) {
             <span class="cat-tag" style="background:${catColor(d.category)}22;color:${catColor(d.category)}">${esc(d.category)}</span>
           </span>
         </div>
-        ${d.subtotal != null ? `
-        <div class="field-row">
-          <span class="field-label">Subtotal</span>
-          <span class="field-value">${fmt(d.subtotal)}</span>
-        </div>` : ""}
-        ${d.tax != null ? `
-        <div class="field-row">
-          <span class="field-label">Tax</span>
-          <span class="field-value">${fmt(d.tax)}</span>
-        </div>` : ""}
-        ${d.tip != null ? `
-        <div class="field-row">
-          <span class="field-label">Tip</span>
-          <span class="field-value">${fmt(d.tip)}</span>
-        </div>` : ""}
-        <div class="field-row">
-          <span class="field-label">Total</span>
-          <span class="field-value total">${fmt(d.total)} ${esc(d.currency || "USD")}</span>
-        </div>
         ${d.payment_method ? `
         <div class="field-row">
           <span class="field-label">Payment</span>
           <span class="field-value">${esc(d.payment_method)}</span>
         </div>` : ""}
+        ${mathBreakdownHtml(d)}
         ${itemRows ? `
-        <table class="items-table">
+        <table class="items-table" style="margin-top:0.75rem">
           <thead>
             <tr><th>Item</th><th>Qty</th><th>Price</th></tr>
           </thead>
           <tbody>${itemRows}</tbody>
         </table>` : ""}
         ${d.notes ? `
-        <div style="font-size:0.78rem;color:var(--muted);margin-top:.4rem;font-style:italic">${esc(d.notes)}</div>
+        <div style="font-size:0.78rem;color:var(--muted);margin-top:.5rem;font-style:italic">${esc(d.notes)}</div>
         ` : ""}
       </div>
     </div>
@@ -575,9 +623,22 @@ function loadLedger() {
 
     const rowsHtml = rows.map(r => {
       const expanded = expandedIds.has(r.id);
-      const itemText = (r.line_items || []).map(i =>
-        `${i.description}${i.total_price != null ? " — " + fmt(i.total_price) : ""}`
-      ).join(" · ");
+
+      // Build the expanded detail: math breakdown + item list
+      let expandHtml = "";
+      if (expanded) {
+        const itemText = (r.line_items || []).map(i =>
+          `${esc(i.description)}${i.total_price != null ? " — " + fmt(i.total_price) : ""}`
+        ).join(" &nbsp;·&nbsp; ");
+
+        expandHtml = `
+        <tr class="expand-row">
+          <td colspan="4">
+            ${mathBreakdownHtml(r)}
+            ${itemText ? `<div class="expand-items" style="margin-top:0.5rem">${itemText}</div>` : ""}
+          </td>
+        </tr>`;
+      }
 
       return `
         <tr class="expandable" onclick="toggleRow(${r.id})" data-id="${r.id}">
@@ -586,10 +647,7 @@ function loadLedger() {
           <td><span class="cat-tag" style="background:${catColor(r.category)}22;color:${catColor(r.category)}">${esc(r.category)}</span></td>
           <td class="amount" style="color:var(--accent)">${fmt(r.total)}</td>
         </tr>
-        ${expanded && itemText ? `
-        <tr class="expand-row" id="expand-${r.id}">
-          <td colspan="4">${esc(itemText)}</td>
-        </tr>` : ""}
+        ${expandHtml}
       `;
     }).join("");
 
