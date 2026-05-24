@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Receipt OCR Bot</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0f1117;
+      --surface:   #1a1d27;
+      --surface2:  #22263a;
+      --border:    #2a2d3a;
+      --text:      #e0e2ec;
+      --muted:     #6c7086;
+      --accent:    #7c9cff;
+      --green:     #4caf50;
+      --amber:     #ffb74d;
+      --red:       #ef5350;
+      --radius:    8px;
+
+      /* category colours */
+      --cat-groceries:    #66bb6a;
+      --cat-dining:       #ffa726;
+      --cat-gas:          #ef5350;
+      --cat-shopping:     #ab47bc;
+      --cat-travel:       #29b6f6;
+      --cat-health:       #26a69a;
+      --cat-entertainment:#ec407a;
+      --cat-utilities:    #8d6e63;
+      --cat-other:        #78909c;
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Header ───────────────────────────────────────────────── */
+    header {
+      padding: 1.25rem 2rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    header h1  { font-size: 1.25rem; font-weight: 600; }
+    header span { font-size: 0.8rem; color: var(--muted); }
+
+    /* ── Layout ───────────────────────────────────────────────── */
+    .layout {
+      display: grid;
+      grid-template-columns: 400px 1fr;
+      flex: 1;
+      gap: 0;
+    }
+    .left-panel {
+      padding: 1.75rem 1.5rem;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+      overflow-y: auto;
+    }
+    .right-panel {
+      padding: 1.75rem 2rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.75rem;
+      overflow-y: auto;
+    }
+
+    /* ── Drop zone ────────────────────────────────────────────── */
+    .drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 2rem 1rem;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      position: relative;
+    }
+    .drop-zone:hover, .drop-zone.dragover {
+      border-color: var(--accent);
+      background: rgba(124, 156, 255, 0.05);
+    }
+    .drop-zone input[type=file] {
+      position: absolute; inset: 0;
+      opacity: 0; cursor: pointer;
+      width: 100%; height: 100%;
+    }
+    .drop-icon  { font-size: 2rem; margin-bottom: 0.5rem; }
+    .drop-title { font-size: 0.95rem; font-weight: 600; margin-bottom: 0.3rem; }
+    .drop-sub   { font-size: 0.8rem; color: var(--muted); }
+
+    /* ── Preview ──────────────────────────────────────────────── */
+    #preview-wrap { display: none; }
+    #preview-wrap img {
+      width: 100%;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      max-height: 280px;
+      object-fit: contain;
+      background: #fff;
+    }
+    .preview-name {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 0.4rem;
+      word-break: break-all;
+    }
+
+    /* ── Status bar ───────────────────────────────────────────── */
+    #status {
+      display: none;
+      align-items: center;
+      gap: 0.6rem;
+      font-size: 0.85rem;
+      padding: 0.7rem 0.9rem;
+      border-radius: var(--radius);
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    #status.reading  { border-color: var(--accent); color: var(--accent); }
+    #status.success  { border-color: var(--green);  color: var(--green);  }
+    #status.error    { border-color: var(--red);    color: var(--red);    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner {
+      width: 14px; height: 14px; flex-shrink: 0;
+      border: 2px solid currentColor; border-top-color: transparent;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+
+    /* ── Extracted card ───────────────────────────────────────── */
+    #extracted-card { display: none; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 0.9rem 1.1rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-header h3 { font-size: 0.95rem; font-weight: 600; }
+    .card-body { padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: 0.6rem; }
+
+    .field-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 0.85rem;
+    }
+    .field-label { color: var(--muted); flex-shrink: 0; min-width: 120px; }
+    .field-value { text-align: right; word-break: break-word; }
+    .field-value.total { font-size: 1.1rem; font-weight: 700; color: var(--accent); }
+
+    .confidence-badge {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 0.15rem 0.5rem;
+      border-radius: 4px;
+      letter-spacing: 0.04em;
+    }
+    .confidence-high   { background: rgba(76,175,80,.2);  color: var(--green); }
+    .confidence-medium { background: rgba(255,183,77,.2); color: var(--amber); }
+    .confidence-low    { background: rgba(239,83,80,.2);  color: var(--red);   }
+
+    /* Line items table */
+    .items-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+      margin-top: 0.5rem;
+    }
+    .items-table th {
+      text-align: left;
+      color: var(--muted);
+      font-weight: 500;
+      padding: 0.3rem 0.5rem 0.3rem 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .items-table th:last-child { text-align: right; }
+    .items-table td {
+      padding: 0.3rem 0.5rem 0.3rem 0;
+      vertical-align: top;
+    }
+    .items-table td:last-child { text-align: right; color: var(--accent); }
+
+    /* ── Section headings ─────────────────────────────────────── */
+    .section-title {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 0.1rem;
+    }
+
+    /* ── Stats panel ──────────────────────────────────────────── */
+    .stats-row {
+      display: flex;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    .stat-chip {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 0.75rem 1.1rem;
+      flex: 1;
+      min-width: 120px;
+    }
+    .stat-chip .s-label { font-size: 0.75rem; color: var(--muted); margin-bottom: 0.3rem; }
+    .stat-chip .s-value { font-size: 1.4rem; font-weight: 700; }
+
+    .cat-bars { display: flex; flex-direction: column; gap: 0.55rem; }
+    .cat-row  { display: flex; align-items: center; gap: 0.75rem; font-size: 0.83rem; }
+    .cat-name { min-width: 110px; color: var(--muted); }
+    .cat-bar-wrap { flex: 1; background: var(--surface2); border-radius: 4px; height: 8px; overflow: hidden; }
+    .cat-bar  { height: 100%; border-radius: 4px; transition: width 0.4s; }
+    .cat-amt  { min-width: 60px; text-align: right; font-weight: 600; }
+
+    /* ── Ledger table ─────────────────────────────────────────── */
+    .ledger-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+    .ledger-table th {
+      text-align: left;
+      color: var(--muted);
+      font-weight: 500;
+      padding: 0.5rem 0.75rem;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .ledger-table td {
+      padding: 0.6rem 0.75rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    .ledger-table tr:last-child td { border-bottom: none; }
+    .ledger-table tr.expandable { cursor: pointer; }
+    .ledger-table tr.expandable:hover td { background: rgba(255,255,255,.03); }
+    .ledger-table .amount { font-weight: 600; text-align: right; }
+    .ledger-table .expand-row td {
+      background: var(--surface2);
+      padding: 0.5rem 0.75rem 0.75rem 2rem;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .cat-tag {
+      display: inline-block;
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 0.1rem 0.45rem;
+      border-radius: 4px;
+      letter-spacing: 0.03em;
+    }
+
+    .export-btn {
+      background: none;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      color: var(--text);
+      cursor: pointer;
+      font-size: 0.85rem;
+      padding: 0.5rem 1rem;
+      transition: border-color 0.2s;
+      align-self: flex-start;
+    }
+    .export-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    #no-receipts { font-size: 0.85rem; color: var(--muted); }
+
+    @media (max-width: 800px) {
+      .layout { grid-template-columns: 1fr; }
+      .left-panel { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Receipt &amp; Invoice OCR Bot</h1>
+  <span>portfolio #8 · powered by Claude vision</span>
+</header>
+
+<div class="layout">
+
+  <!-- ── Left: upload + extracted result ────────────────────── -->
+  <div class="left-panel">
+
+    <!-- Drop zone -->
+    <div class="drop-zone" id="drop-zone">
+      <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp,application/pdf" />
+      <div class="drop-icon">🧾</div>
+      <div class="drop-title">Drop a receipt or invoice</div>
+      <div class="drop-sub">JPEG · PNG · WEBP · PDF &nbsp;·&nbsp; max 10 MB</div>
+    </div>
+
+    <!-- Preview -->
+    <div id="preview-wrap">
+      <img id="preview-img" src="" alt="Receipt preview" />
+      <div class="preview-name" id="preview-name"></div>
+    </div>
+
+    <!-- Status -->
+    <div id="status"></div>
+
+    <!-- Extracted result card -->
+    <div id="extracted-card"></div>
+
+  </div>
+
+  <!-- ── Right: stats + ledger ──────────────────────────────── -->
+  <div class="right-panel">
+
+    <!-- Stats -->
+    <div>
+      <div class="section-title">Summary</div>
+      <div class="stats-row" id="stats-chips">
+        <div class="stat-chip">
+          <div class="s-label">Total Spend</div>
+          <div class="s-value" id="stat-total">—</div>
+        </div>
+        <div class="stat-chip">
+          <div class="s-label">Receipts</div>
+          <div class="s-value" id="stat-count">—</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Category breakdown -->
+    <div id="cat-section" style="display:none">
+      <div class="section-title" style="margin-bottom:.75rem">By Category</div>
+      <div class="cat-bars" id="cat-bars"></div>
+    </div>
+
+    <!-- Export button -->
+    <button class="export-btn" id="export-btn" style="display:none" onclick="exportCsv()">
+      ↓ Export CSV
+    </button>
+
+    <!-- Ledger -->
+    <div>
+      <div class="section-title" style="margin-bottom:.75rem">Expense Ledger</div>
+      <div id="ledger-wrap">
+        <p id="no-receipts">No receipts yet — upload one to get started.</p>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ── Category colours ─────────────────────────────────────────────────────────
+const CAT_COLORS = {
+  Groceries:     "#66bb6a",
+  Dining:        "#ffa726",
+  Gas:           "#ef5350",
+  Shopping:      "#ab47bc",
+  Travel:        "#29b6f6",
+  Health:        "#26a69a",
+  Entertainment: "#ec407a",
+  Utilities:     "#8d6e63",
+  Other:         "#78909c",
+};
+
+function catColor(cat) { return CAT_COLORS[cat] || "#78909c"; }
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function esc(str) {
+  const d = document.createElement("div");
+  d.textContent = String(str ?? "");
+  return d.innerHTML;
+}
+function fmt(n) {
+  if (n == null) return "—";
+  return "$" + Number(n).toFixed(2);
+}
+function fmtDate(d) {
+  if (!d) return "—";
+  return d.length >= 10 ? d.slice(0, 10) : d;
+}
+
+// ── Drop zone ─────────────────────────────────────────────────────────────────
+const dropZone  = document.getElementById("drop-zone");
+const fileInput = document.getElementById("file-input");
+
+dropZone.addEventListener("dragover",  e => { e.preventDefault(); dropZone.classList.add("dragover"); });
+dropZone.addEventListener("dragleave", ()  => dropZone.classList.remove("dragover"));
+dropZone.addEventListener("drop", e => {
+  e.preventDefault();
+  dropZone.classList.remove("dragover");
+  const f = e.dataTransfer?.files?.[0];
+  if (f) processFile(f);
+});
+fileInput.addEventListener("change", () => {
+  if (fileInput.files?.[0]) processFile(fileInput.files[0]);
+});
+
+// ── File processing ───────────────────────────────────────────────────────────
+function processFile(file) {
+  // Show image preview (works for images; PDF won't preview natively but that's fine)
+  const previewWrap = document.getElementById("preview-wrap");
+  const previewImg  = document.getElementById("preview-img");
+  const previewName = document.getElementById("preview-name");
+
+  if (file.type.startsWith("image/")) {
+    const url = URL.createObjectURL(file);
+    previewImg.src = url;
+    previewWrap.style.display = "block";
+  } else {
+    previewWrap.style.display = "none";
+  }
+  previewName.textContent = file.name;
+
+  setStatus("reading", "Claude is reading your receipt…");
+  document.getElementById("extracted-card").style.display = "none";
+
+  const form = new FormData();
+  form.append("file", file);
+
+  fetch("/api/extract", { method: "POST", body: form })
+    .then(r => {
+      if (!r.ok) return r.json().then(j => Promise.reject(j.detail || "Upload failed"));
+      return r.json();
+    })
+    .then(data => {
+      setStatus("success", `Extracted · confidence: ${data.confidence}`);
+      renderExtractedCard(data);
+      loadStats();
+      loadLedger();
+      // Reset file input so same file can be re-uploaded
+      fileInput.value = "";
+    })
+    .catch(err => {
+      setStatus("error", String(err));
+    });
+}
+
+function setStatus(type, msg) {
+  const el = document.getElementById("status");
+  el.style.display = "flex";
+  el.className = type;
+  el.innerHTML = type === "reading"
+    ? `<span class="spinner"></span><span>${esc(msg)}</span>`
+    : `<span>${esc(msg)}</span>`;
+}
+
+// ── Extracted card ────────────────────────────────────────────────────────────
+function renderExtractedCard(d) {
+  const el = document.getElementById("extracted-card");
+  el.style.display = "block";
+
+  const confClass = `confidence-${d.confidence || "high"}`;
+  const itemRows  = (d.line_items || []).map(item => `
+    <tr>
+      <td>${esc(item.description)}</td>
+      <td>${item.quantity != null ? esc(item.quantity) : "—"}</td>
+      <td>${item.total_price != null ? fmt(item.total_price) : "—"}</td>
+    </tr>
+  `).join("");
+
+  el.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <h3>${esc(d.merchant)}</h3>
+        <span class="confidence-badge ${confClass}">${esc(d.confidence)}</span>
+      </div>
+      <div class="card-body">
+        <div class="field-row">
+          <span class="field-label">Date</span>
+          <span class="field-value">${esc(fmtDate(d.date))}</span>
+        </div>
+        <div class="field-row">
+          <span class="field-label">Category</span>
+          <span class="field-value">
+            <span class="cat-tag" style="background:${catColor(d.category)}22;color:${catColor(d.category)}">${esc(d.category)}</span>
+          </span>
+        </div>
+        ${d.subtotal != null ? `
+        <div class="field-row">
+          <span class="field-label">Subtotal</span>
+          <span class="field-value">${fmt(d.subtotal)}</span>
+        </div>` : ""}
+        ${d.tax != null ? `
+        <div class="field-row">
+          <span class="field-label">Tax</span>
+          <span class="field-value">${fmt(d.tax)}</span>
+        </div>` : ""}
+        ${d.tip != null ? `
+        <div class="field-row">
+          <span class="field-label">Tip</span>
+          <span class="field-value">${fmt(d.tip)}</span>
+        </div>` : ""}
+        <div class="field-row">
+          <span class="field-label">Total</span>
+          <span class="field-value total">${fmt(d.total)} ${esc(d.currency || "USD")}</span>
+        </div>
+        ${d.payment_method ? `
+        <div class="field-row">
+          <span class="field-label">Payment</span>
+          <span class="field-value">${esc(d.payment_method)}</span>
+        </div>` : ""}
+        ${itemRows ? `
+        <table class="items-table">
+          <thead>
+            <tr><th>Item</th><th>Qty</th><th>Price</th></tr>
+          </thead>
+          <tbody>${itemRows}</tbody>
+        </table>` : ""}
+        ${d.notes ? `
+        <div style="font-size:0.78rem;color:var(--muted);margin-top:.4rem;font-style:italic">${esc(d.notes)}</div>
+        ` : ""}
+      </div>
+    </div>
+  `;
+}
+
+// ── Stats ─────────────────────────────────────────────────────────────────────
+function loadStats() {
+  fetch("/api/stats").then(r => r.json()).then(data => {
+    document.getElementById("stat-total").textContent = "$" + data.grand_total.toFixed(2);
+    document.getElementById("stat-count").textContent = data.receipt_count;
+
+    const catSection = document.getElementById("cat-section");
+    const catBars    = document.getElementById("cat-bars");
+    const exportBtn  = document.getElementById("export-btn");
+
+    if (data.by_category.length === 0) { catSection.style.display = "none"; return; }
+
+    catSection.style.display = "block";
+    exportBtn.style.display  = "block";
+
+    const max = data.by_category[0].total;
+    catBars.innerHTML = data.by_category.map(c => `
+      <div class="cat-row">
+        <span class="cat-name">${esc(c.category)}</span>
+        <div class="cat-bar-wrap">
+          <div class="cat-bar" style="width:${(c.total/max*100).toFixed(1)}%;background:${catColor(c.category)}"></div>
+        </div>
+        <span class="cat-amt" style="color:${catColor(c.category)}">${fmt(c.total)}</span>
+      </div>
+    `).join("");
+  });
+}
+
+// ── Ledger ────────────────────────────────────────────────────────────────────
+let expandedIds = new Set();
+
+function loadLedger() {
+  fetch("/api/receipts").then(r => r.json()).then(rows => {
+    const wrap = document.getElementById("ledger-wrap");
+    if (rows.length === 0) {
+      wrap.innerHTML = '<p id="no-receipts">No receipts yet — upload one to get started.</p>';
+      return;
+    }
+
+    const rowsHtml = rows.map(r => {
+      const expanded = expandedIds.has(r.id);
+      const itemText = (r.line_items || []).map(i =>
+        `${i.description}${i.total_price != null ? " — " + fmt(i.total_price) : ""}`
+      ).join(" · ");
+
+      return `
+        <tr class="expandable" onclick="toggleRow(${r.id})" data-id="${r.id}">
+          <td>${esc(fmtDate(r.date))}</td>
+          <td>${esc(r.merchant)}</td>
+          <td><span class="cat-tag" style="background:${catColor(r.category)}22;color:${catColor(r.category)}">${esc(r.category)}</span></td>
+          <td class="amount" style="color:var(--accent)">${fmt(r.total)}</td>
+        </tr>
+        ${expanded && itemText ? `
+        <tr class="expand-row" id="expand-${r.id}">
+          <td colspan="4">${esc(itemText)}</td>
+        </tr>` : ""}
+      `;
+    }).join("");
+
+    wrap.innerHTML = `
+      <table class="ledger-table">
+        <thead>
+          <tr><th>Date</th><th>Merchant</th><th>Category</th><th style="text-align:right">Total</th></tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    `;
+  });
+}
+
+function toggleRow(id) {
+  if (expandedIds.has(id)) expandedIds.delete(id);
+  else expandedIds.add(id);
+  loadLedger();
+}
+
+// ── CSV export ────────────────────────────────────────────────────────────────
+function exportCsv() {
+  window.location.href = "/api/export.csv";
+}
+
+// ── Boot ──────────────────────────────────────────────────────────────────────
+loadStats();
+loadLedger();
+</script>
+</body>
+</html>
